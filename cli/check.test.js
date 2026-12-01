@@ -103,6 +103,35 @@ describe("blueprint check", () => {
     assert.ok(!out.includes("points at requirements.md"), "the link that leads somewhere is not reported");
   });
 
+  it("checks Markdown files inside a directory listed in Documents instead of failing with EISDIR", async () => {
+    const withDir = (text) => text.replace("| decisions | ready | docs/decisions.md |", "| decisions | ready | docs/decisions.md |\n| playbooks | ready | docs/playbooks/ |");
+    const folder = project("docs-directory", withDir);
+    put(join(folder, "docs", "playbooks", "backend.md"), "# Backend\n\nVeja [decisões](../decisions.md).\n");
+    put(join(folder, "docs", "playbooks", "frontend.md"), "# Frontend\n\nSem links quebrados.\n");
+
+    const clean = await cli(folder, "check");
+    assert.equal(clean.code, 0, clean.out);
+    assert.match(clean.out, /nothing is wrong/);
+
+    put(join(folder, "docs", "playbooks", "frontend.md"), "# Frontend\n\nVeja [faltando](../missing.md) e {{PLACEHOLDER}}.\n");
+    const dirty = await cli(folder, "check");
+    assert.equal(dirty.code, 1, dirty.out);
+    assert.match(dirty.out, /problem\s+no ready document carries a leftover of its template/);
+    assert.match(dirty.out, /docs\/playbooks\/frontend\.md/);
+    assert.match(dirty.out, /problem\s+the links between documents lead somewhere/);
+    assert.match(dirty.out, /docs\/playbooks\/frontend\.md points at \.\.\/missing\.md/);
+  });
+
+  it("reports a ready directory in Documents that has no Markdown files", async () => {
+    const withDir = (text) => text.replace("| decisions | ready | docs/decisions.md |", "| decisions | ready | docs/decisions.md |\n| playbooks | ready | docs/playbooks/ |");
+    const folder = project("empty-docs-directory", withDir);
+    mkdirSync(join(folder, "docs", "playbooks"), { recursive: true });
+    const { code, out } = await cli(folder, "check");
+    assert.equal(code, 1, out);
+    assert.match(out, /problem\s+every document the state names is there/);
+    assert.match(out, /docs\/playbooks\/ has no Markdown files/);
+  });
+
   it("finds a decision in the state that is not in the decisions record", async () => {
     const folder = project("lost-decision");
     put(join(folder, "docs", "decisions.md"), "# Decisões\n\nNenhuma ainda.\n");
