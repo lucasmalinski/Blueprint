@@ -310,6 +310,14 @@ export async function check(project) {
       skipped(what, `the documents are in ${state.header.documents_at}, so what the code points at cannot be read from this folder`);
     }
   } else {
+    const isDir = (path) => statSync(join(project, path)).isDirectory();
+    const documentFiles = (where) => {
+      if (!isDir(where)) return [where];
+      return readdirSync(join(project, where), { withFileTypes: true })
+        .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
+        .map((entry) => join(where, entry.name).split(sep).join("/"))
+        .sort();
+    };
     const missing = [];
     const leftovers = [];
     for (const { document, situation, where } of state.documents) {
@@ -321,8 +329,15 @@ export async function check(project) {
       }
       if (!there(where)) missing.push(`${document} is ${situation} and ${where} is not there`);
       else if (situation === "ready") {
-        const text = read(where);
-        if (text.includes("{{") || text.includes("<!--")) leftovers.push(where);
+        const files = documentFiles(where);
+        if (!files.length) {
+          missing.push(`${document} is ${situation} and ${where} has no Markdown files`);
+          continue;
+        }
+        for (const file of files) {
+          const text = read(file);
+          if (text.includes("{{") || text.includes("<!--")) leftovers.push(file);
+        }
       }
     }
     if (missing.length) problem("every document the state names is there", `${missing.join("; ")}. Either write it, or say in the state where it went`);
@@ -333,10 +348,12 @@ export async function check(project) {
     const broken = [];
     for (const { situation, where } of state.documents) {
       if (situation === "not-started" || !where || where === "-" || !there(where)) continue;
-      for (const [, target] of read(where).matchAll(LINK)) {
-        if (/^(https?:|mailto:|#|<)/.test(target)) continue;
-        const path = join(project, dirname(where), decodeURIComponent(target.split("#")[0]));
-        if (!existsSync(path)) broken.push(`${where} points at ${target}`);
+      for (const file of documentFiles(where)) {
+        for (const [, target] of read(file).matchAll(LINK)) {
+          if (/^(https?:|mailto:|#|<)/.test(target)) continue;
+          const path = join(project, dirname(file), decodeURIComponent(target.split("#")[0]));
+          if (!existsSync(path)) broken.push(`${file} points at ${target}`);
+        }
       }
     }
     if (broken.length) problem("the links between documents lead somewhere", `${broken.join("; ")}. Fix the link or write the file`);
@@ -362,7 +379,7 @@ export async function check(project) {
 
     const documentText = (name) => {
       const row = state.documents.find((one) => one.document === name);
-      return row && row.situation !== "not-started" && row.where && row.where !== "-" && there(row.where) ? read(row.where) : null;
+      return row && row.situation !== "not-started" && row.where && row.where !== "-" && there(row.where) && !isDir(row.where) ? read(row.where) : null;
     };
     testPlan(state, documentText, { ok, problem, skipped });
 
